@@ -216,6 +216,40 @@ public sealed class M9aAndNkasTests : IDisposable
     }
 
     [Fact]
+    public async Task AzurPilot_InstallsSetup_AndQueueRunsVenvSchedulerUntilIdle()
+    {
+        var azurPilot = LoadCatalog().Single(m => m.Id == "azurpilot");
+
+        var source = Assert.Single(azurPilot.GetDownloadSources());
+        Assert.Equal("wess09/AzurPilot", source.Repo);
+        Assert.Equal(InstallerType.InnoSetup, source.InstallerType);
+        // Older installs ship the launcher as alas-launcher.exe.
+        Assert.Equal(new[] { "AzurPilot.exe", "alas-launcher.exe" }, azurPilot.GetExecutableCandidates());
+        Assert.False(azurPilot.SupportsChildSession);
+        Assert.False(azurPilot.SupportsDesktop);
+        Assert.True(azurPilot.SupportsEmulator);
+
+        var queued = ManifestService.CreateQueueRunManifest(azurPilot);
+        Assert.Equal(".venv/Scripts/python.exe", queued.Executable);
+        Assert.Equal("-u alas.py", queued.Arguments);
+        Assert.Equal(_paths.ResolveInstallDirectory(queued), _paths.ResolveWorkingDirectory(queued));
+
+        // AzurPilot logs its idle wait in Chinese.
+        var pattern = new System.Text.RegularExpressions.Regex(queued.CompletionLogPattern!);
+        Assert.Matches(pattern, "2026-12-21 10:06:05.566 | INFO | [AzurPilot] 等待直到 2026-12-21 10:15:17 执行任务 `Event`");
+        Assert.DoesNotMatch(pattern, "2026-12-21 10:01:15.235 | INFO | [AzurPilot] 等待期间前往主页面");
+
+        // Same config layout as ALAS: the queue run points Alas.Emulator.Serial at the selected instance.
+        var device = ExecutionTarget.Emulator(new EmulatorInstanceInfo("mumu", EmulatorType.MuMu,
+            "MuMu", "", "2", "Test", EmulatorInstanceStatus.Online, "127.0.0.1:16448"));
+        var path = Path.Combine(Directory.CreateDirectory(Path.Combine(_tempRoot, "config")).FullName, "alas.json");
+        File.WriteAllText(path, """{"Alas":{"Emulator":{"Serial":"auto"}}}""");
+        using (await new ScriptRunAdapterRegistry().PrepareAsync(queued, _tempRoot, device, null, true))
+            Assert.Equal("127.0.0.1:16448", JsonNode.Parse(File.ReadAllText(path))!["Alas"]!["Emulator"]!["Serial"]!.GetValue<string>());
+        Assert.Equal("auto", JsonNode.Parse(File.ReadAllText(path))!["Alas"]!["Emulator"]!["Serial"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void Aalc_Downloads7zPackage_AndQueueStartsTasksThenExitsGameAndAalc()
     {
         var aalc = LoadCatalog().Single(m => m.Id == "aalc");
