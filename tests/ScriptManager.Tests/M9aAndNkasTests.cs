@@ -216,13 +216,26 @@ public sealed class M9aAndNkasTests : IDisposable
     }
 
     [Fact]
-    public async Task AzurPilot_InstallsSetup_AndQueueRunsVenvSchedulerUntilIdle()
+    public async Task AzurPilot_InstallsPortableLauncher_AndQueueRunsVenvSchedulerUntilIdle()
     {
         var azurPilot = LoadCatalog().Single(m => m.Id == "azurpilot");
 
         var source = Assert.Single(azurPilot.GetDownloadSources());
-        Assert.Equal("wess09/AzurPilot", source.Repo);
-        Assert.Equal(InstallerType.InnoSetup, source.InstallerType);
+        Assert.Equal("wess09/AzurPilotLauncher", source.Repo);
+        Assert.Equal(InstallerType.PortableExecutable, source.InstallerType);
+        const string asset = "azurpilot-windows-x86_64-3.1.6.exe";
+        Assert.True(GitHubReleaseService.MatchesWildcard(asset, source.AssetPattern));
+        Assert.False(GitHubReleaseService.MatchesWildcard("AzurPilot_Setup_3.1.6_x64.exe", source.AssetPattern));
+        Assert.Throws<InvalidDataException>(() =>
+            InstallerService.ResolveInstallerType(source.InstallerType, asset, PackageFormat.InnoSetup));
+
+        var dir = _paths.ResolveInstallDirectory(azurPilot);
+        var package = Path.Combine(_tempRoot, asset);
+        File.WriteAllText(package, "MZportable fixture");
+        using var installer = new InstallerService(_paths, _logs);
+        await installer.InstallLocalPackageAsync(azurPilot, package, dir);
+        Assert.Equal("MZportable fixture", File.ReadAllText(_paths.ResolveExecutablePath(azurPilot)));
+
         // Older installs ship the launcher as alas-launcher.exe.
         Assert.Equal(new[] { "AzurPilot.exe", "alas-launcher.exe" }, azurPilot.GetExecutableCandidates());
         Assert.False(azurPilot.SupportsChildSession);

@@ -16,10 +16,10 @@
   "sources": [
     {
       "type": "GitHubRelease",
-      "repo": "wess09/AzurPilot",
-      "assetPattern": "AzurPilot_Setup.exe",
+      "repo": "wess09/AzurPilotLauncher",
+      "assetPattern": "azurpilot-windows-x86_64-*.exe",
       "includePrereleases": false,
-      "installerType": "InnoSetup"
+      "installerType": "PortableExecutable"
     }
   ],
   "installDirectory": "installed/azurpilot",
