@@ -252,14 +252,43 @@ public sealed class M9aAndNkasTests : IDisposable
         Assert.Matches(pattern, "2026-12-21 10:06:05.566 | INFO | [AzurPilot] 等待直到 2026-12-21 10:15:17 执行任务 `Event`");
         Assert.DoesNotMatch(pattern, "2026-12-21 10:01:15.235 | INFO | [AzurPilot] 等待期间前往主页面");
 
-        // Same config layout as ALAS: the queue run points Alas.Emulator.Serial at the selected instance.
         var device = ExecutionTarget.Emulator(new EmulatorInstanceInfo("mumu", EmulatorType.MuMu,
             "MuMu", "", "2", "Test", EmulatorInstanceStatus.Online, "127.0.0.1:16448"));
-        var path = Path.Combine(Directory.CreateDirectory(Path.Combine(_tempRoot, "config")).FullName, "alas.json");
-        File.WriteAllText(path, """{"Alas":{"Emulator":{"Serial":"auto"}}}""");
-        using (await new ScriptRunAdapterRegistry().PrepareAsync(queued, _tempRoot, device, null, true))
-            Assert.Equal("127.0.0.1:16448", JsonNode.Parse(File.ReadAllText(path))!["Alas"]!["Emulator"]!["Serial"]!.GetValue<string>());
-        Assert.Equal("auto", JsonNode.Parse(File.ReadAllText(path))!["Alas"]!["Emulator"]!["Serial"]!.GetValue<string>());
+        var adapters = new ScriptRunAdapterRegistry();
+        var config = Directory.CreateDirectory(Path.Combine(dir, "config")).FullName;
+        const string initial = """{"Alas":{"Emulator":{"Serial":"auto"}}}""";
+        var legacy = Path.Combine(config, "alas.json");
+        File.WriteAllText(legacy, initial);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapters.PrepareAsync(queued, dir, device, null, true));
+
+        // Simulate launcher initialization. Only the default ap profile should be patched.
+        var path = Path.Combine(config, "ap.json");
+        var python = _paths.ResolveExecutablePath(queued);
+        Assert.False(File.Exists(python));
+        Directory.CreateDirectory(Path.GetDirectoryName(python)!);
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), python);
+        File.WriteAllText(Path.Combine(dir, "alas.py"), "[AzurPilot] 等待直到 2026-12-21 10:15:17\r\n");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapters.PrepareAsync(queued, dir, device, null, true));
+        File.WriteAllText(path, initial);
+        using var runner = new MainDesktopScriptRunner(_paths, _logs, new Win32ProcessJobFactory());
+        var coordinator = new ScriptExecutionCoordinator([runner], _logs);
+        using (var run = await adapters.PrepareAsync(queued, dir, device, null, true))
+        {
+            var current = JsonNode.Parse(File.ReadAllText(path))!;
+            Assert.Equal("127.0.0.1:16448", current["Alas"]!["Emulator"]!["Serial"]!.GetValue<string>());
+            current["Progress"] = 42;
+            File.WriteAllText(path, current.ToJsonString());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var result = await coordinator.RunAsync(run.Manifest, ExecutionSessionMode.MainDesktop,
+                "/d /c type alas.py & ping -n 60 127.0.0.1 >nul & exit /b 3",
+                timeout.Token);
+            Assert.False(result.WasCancelled);
+            Assert.Equal(0, result.ExitCode);
+        }
+        var restored = JsonNode.Parse(File.ReadAllText(path))!;
+        Assert.Equal("auto", restored["Alas"]!["Emulator"]!["Serial"]!.GetValue<string>());
+        Assert.Equal(42, restored["Progress"]!.GetValue<int>());
+        Assert.Equal(initial, File.ReadAllText(legacy));
     }
 
     [Fact]
